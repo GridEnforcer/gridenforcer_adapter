@@ -43,12 +43,28 @@ from .controllable import (
     VerificationState,
 )
 from .deferrable import DeferrableLoadAdapter
+from .gridservice import (
+    DEFAULT_TELEMETRY_INTERVAL,
+    GRID_SERVICE_PROVIDERS_KEY,
+    SIGNAL_GRID_SERVICE_PROVIDER_AVAILABLE,
+    SIGNAL_GRID_SERVICE_PROVIDER_REMOVED,
+    GridServiceCommand,
+    GridServiceCommandHandler,
+    GridServiceDirection,
+    GridServiceProvider,
+    GridServiceStatus,
+    GridServiceTelemetry,
+)
 from .intent import BATTERY_DEADBAND_KW, GRID_DEADBAND_KW, IntentType
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 __all__ = [
     "BATTERY_DEADBAND_KW",
+    "DEFAULT_TELEMETRY_INTERVAL",
     "GRID_DEADBAND_KW",
+    "GRID_SERVICE_PROVIDERS_KEY",
+    "SIGNAL_GRID_SERVICE_PROVIDER_AVAILABLE",
+    "SIGNAL_GRID_SERVICE_PROVIDER_REMOVED",
     "AdapterData",
     "AdapterStatus",
     "AdapterType",
@@ -57,6 +73,12 @@ __all__ = [
     "ControllableAdapter",
     "DeferrableLoadAdapter",
     "DeviceClass",
+    "GridServiceCommand",
+    "GridServiceCommandHandler",
+    "GridServiceDirection",
+    "GridServiceProvider",
+    "GridServiceStatus",
+    "GridServiceTelemetry",
     "HoldSide",
     "IntentType",
     "PowerCapabilities",

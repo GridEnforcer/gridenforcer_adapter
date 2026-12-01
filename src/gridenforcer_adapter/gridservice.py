@@ -1,0 +1,188 @@
+"""Grid-service provider contract.
+
+A grid-service provider connects a site to a balancing-market aggregator
+(FCR-D today, mFRR later). It is not a device adapter: commands flow from the
+provider into the caller (gridenforcer_core), and telemetry flows from the
+caller back out to the provider. The caller owns everything physical:
+splitting a command across the site's batteries and EVs, clamping it to what
+they can do, and returning to baseline when a command's duration runs out,
+on its own clock and without the provider or the network.
+
+The contract is per site. One provider instance serves one home; mapping the
+home to an aggregator's asset is the provider's business.
+
+Discovery: a provider integration stores its instance in
+``hass.data[GRID_SERVICE_PROVIDERS_KEY][provider_key]`` and sends
+``SIGNAL_GRID_SERVICE_PROVIDER_AVAILABLE`` with ``(provider_key, provider)``;
+on unload it removes the entry and sends
+``SIGNAL_GRID_SERVICE_PROVIDER_REMOVED`` with ``provider_key``. The caller
+scans the dict once at startup for providers that loaded before it.
+
+Sign convention: positive power is discharge (injection into the grid),
+negative is charge, as in the aggregator APIs this contract is built for.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import StrEnum
+from typing import Final
+
+GRID_SERVICE_PROVIDERS_KEY: Final = "gridenforcer_grid_service_providers"
+SIGNAL_GRID_SERVICE_PROVIDER_AVAILABLE: Final = (
+    "gridenforcer_core_grid_service_provider_available"
+)
+SIGNAL_GRID_SERVICE_PROVIDER_REMOVED: Final = (
+    "gridenforcer_core_grid_service_provider_removed"
+)
+
+DEFAULT_TELEMETRY_INTERVAL: Final = timedelta(seconds=10)
+
+
+class GridServiceDirection(StrEnum):
+    """Direction of a grid-service activation."""
+
+    DOWN = "down"
+    """Frequency high: absorb more, so charge."""
+
+    UP = "up"
+    """Frequency low: inject more, so discharge."""
+
+
+class GridServiceStatus(StrEnum):
+    """Connection state a provider reports for its link to the aggregator."""
+
+    CONNECTED = "connected"
+    DEGRADED = "degraded"
+    DISCONNECTED = "disconnected"
+
+
+@dataclass(frozen=True, slots=True)
+class GridServiceCommand:
+    """One command from the aggregator, as the provider hands it to the caller.
+
+    A command replaces the previous one. The caller keeps the command with the
+    newest ``issued_at`` and ignores an older one that arrives late.
+
+    Attributes:
+        issued_at: When the aggregator issued the command (timezone-aware).
+            A provider whose protocol carries no timestamp uses the time it
+            received the command.
+        direction: Direction of the activation, or None to return to baseline.
+        power_w: Power in W on top of the baseline, as a magnitude in
+            ``direction``. None means the full power the site has available in
+            that direction (a binary activation). Ignored when ``direction`` is
+            None.
+        duration: How long the command holds before the caller returns to
+            baseline by itself. None holds until the next command.
+        product: The market product, for logs and sensors (``fcr-d-up``).
+
+    """
+
+    issued_at: datetime
+    direction: GridServiceDirection | None
+    power_w: float | None = None
+    duration: timedelta | None = None
+    product: str = ""
+
+    def __post_init__(self) -> None:
+        """Reject values the caller could not execute safely."""
+        if self.issued_at.tzinfo is None:
+            raise ValueError("issued_at must be timezone-aware")
+        if self.power_w is not None and self.power_w < 0:
+            raise ValueError("power_w is a magnitude; the direction carries the sign")
+        if self.duration is not None and self.duration <= timedelta(0):
+            raise ValueError("duration must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class GridServiceTelemetry:
+    """One telemetry sample for the site, sent from the caller to the provider.
+
+    Attributes:
+        timestamp: When the sample was taken (timezone-aware).
+        measured_power_w: Power of the participating assets in W, positive
+            for discharge.
+        baseline_power_w: What that power would have been without an
+            activation, in W, positive for discharge.
+        power_up_w: Further discharge the site could add now, in W (>= 0).
+        power_down_w: Further charge the site could add now, in W (>= 0).
+        energy_up_wh: Energy available for discharge in Wh (>= 0).
+        energy_down_wh: Energy available for charge in Wh (>= 0).
+        grid_frequency_hz: Grid frequency when the site measures it.
+
+    """
+
+    timestamp: datetime
+    measured_power_w: float
+    baseline_power_w: float
+    power_up_w: float
+    power_down_w: float
+    energy_up_wh: float
+    energy_down_wh: float
+    grid_frequency_hz: float | None = None
+
+
+GridServiceCommandHandler = Callable[[GridServiceCommand], Awaitable[None]]
+
+
+class GridServiceProvider(ABC):
+    """Base class for a grid-service provider.
+
+    The caller registers one command handler with ``set_command_handler``;
+    the provider calls ``async_dispatch`` for every command it receives. The
+    caller sends telemetry with ``async_publish_telemetry`` every
+    ``telemetry_interval``.
+    """
+
+    _command_handler: GridServiceCommandHandler | None = None
+
+    @property
+    @abstractmethod
+    def provider_id(self) -> str:
+        """Stable identifier of this provider instance."""
+
+    @property
+    @abstractmethod
+    def name(self) -> str:
+        """Human-readable name, for logs and sensors."""
+
+    @property
+    @abstractmethod
+    def status(self) -> GridServiceStatus:
+        """State of the link to the aggregator."""
+
+    @property
+    def telemetry_interval(self) -> timedelta:
+        """How often the caller sends a telemetry batch."""
+        return DEFAULT_TELEMETRY_INTERVAL
+
+    def set_command_handler(self, handler: GridServiceCommandHandler | None) -> None:
+        """Register the caller's command handler, or remove it with None."""
+        self._command_handler = handler
+
+    async def async_dispatch(self, command: GridServiceCommand) -> bool:
+        """Hand a command to the caller.
+
+        Returns:
+            True if a handler took the command, False if none is registered.
+
+        """
+        handler = self._command_handler
+        if handler is None:
+            return False
+        await handler(command)
+        return True
+
+    @abstractmethod
+    async def async_publish_telemetry(
+        self, samples: Sequence[GridServiceTelemetry]
+    ) -> None:
+        """Send a batch of samples, oldest first, to the aggregator.
+
+        Must not raise and must not block on the network for long: queue or
+        drop the batch when the link is down. The caller does not retry.
+        """

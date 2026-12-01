@@ -6,6 +6,8 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
+from .gridservice import GridServiceDirection
+
 
 class AdapterType(Enum):
     """Types of input adapters."""
@@ -241,6 +243,30 @@ class BaseAdapter(ABC):
         Returns:
             True if the adapter accepted the cap, False if it lacks the
             capability or the write failed.
+        """
+        return False
+
+    async def async_set_grid_service_state(
+        self, direction: GridServiceDirection | None
+    ) -> bool:
+        """Receive whether a grid-service activation is live, and which way.
+
+        The caller (gridenforcer_core) executes grid-service activations
+        (FCR-D) itself and sends this when an activation starts, switches
+        direction or ends, and when the adapter instance is replaced. An
+        adapter with its own guards that would fight an activation (a SoC
+        ceiling latch, a hold that releases on a native mode) stands them
+        down while ``direction`` is not None.
+
+        Store the value and return; do not write to the device inline and do
+        not raise. Until the first call no activation is live.
+
+        Args:
+            direction: Direction of the live activation, or None when idle.
+
+        Returns:
+            True if the adapter acts on the state, False if it has no use for it.
+
         """
         return False
 
