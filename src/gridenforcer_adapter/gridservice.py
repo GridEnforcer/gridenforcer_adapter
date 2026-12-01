@@ -126,6 +126,19 @@ class GridServiceTelemetry:
         energy_up_wh: Energy available for discharge in Wh (>= 0).
         energy_down_wh: Energy available for charge in Wh (>= 0).
         grid_frequency_hz: Grid frequency when the site measures it.
+        battery_power_w: Power of the home batteries alone in W, positive
+            for discharge (``measured_power_w`` also counts EV chargers).
+        soc_pct: State of charge of the home batteries, 0-100.
+        grid_power_w: Power at the grid connection in W, positive for import.
+        pv_power_w: Solar production in W (>= 0).
+        inverter_power_w: AC power of the inverters in W, positive when they
+            feed the AC side.
+
+    The last five describe the site rather than the activation. Some
+    aggregator protocols want them (the legacy Flower link); others forbid
+    some of them (Flower's Bridge API never takes SoC), so a provider sends
+    only what its protocol asks for. Each is None when the site cannot
+    measure it.
 
     """
 
@@ -137,6 +150,11 @@ class GridServiceTelemetry:
     energy_up_wh: float
     energy_down_wh: float
     grid_frequency_hz: float | None = None
+    battery_power_w: float | None = None
+    soc_pct: float | None = None
+    grid_power_w: float | None = None
+    pv_power_w: float | None = None
+    inverter_power_w: float | None = None
 
     def __post_init__(self) -> None:
         """Reject values an aggregator would misread."""
@@ -157,6 +175,19 @@ class GridServiceTelemetry:
             math.isfinite(self.grid_frequency_hz) and self.grid_frequency_hz > 0
         ):
             raise ValueError("grid_frequency_hz must be a positive finite number")
+        site = (
+            self.battery_power_w,
+            self.soc_pct,
+            self.grid_power_w,
+            self.pv_power_w,
+            self.inverter_power_w,
+        )
+        if not all(v is None or math.isfinite(v) for v in site):
+            raise ValueError("site values must be finite")
+        if self.soc_pct is not None and not 0 <= self.soc_pct <= 100:
+            raise ValueError("soc_pct must be within 0-100")
+        if self.pv_power_w is not None and self.pv_power_w < 0:
+            raise ValueError("pv_power_w is a magnitude (>= 0)")
 
 
 GridServiceCommandHandler = Callable[[GridServiceCommand], Awaitable[None]]

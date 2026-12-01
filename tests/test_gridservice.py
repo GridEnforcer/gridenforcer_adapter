@@ -216,6 +216,11 @@ def test_telemetry_accepts_a_signed_measured_power() -> None:
         ({"grid_frequency_hz": float("inf")}, "grid_frequency_hz"),
         ({"power_down_w": -1.0}, "magnitudes"),
         ({"energy_up_wh": -1.0}, "magnitudes"),
+        ({"soc_pct": 100.5}, "soc_pct"),
+        ({"soc_pct": -1.0}, "soc_pct"),
+        ({"grid_power_w": float("nan")}, "site values"),
+        ({"battery_power_w": float("inf")}, "site values"),
+        ({"pv_power_w": -1.0}, "pv_power_w"),
     ],
 )
 def test_telemetry_rejects_values_an_aggregator_would_misread(
@@ -223,3 +228,18 @@ def test_telemetry_rejects_values_an_aggregator_would_misread(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         _telemetry(**overrides)
+
+
+def test_site_values_are_optional_and_signed_where_documented() -> None:
+    """Grid import and export, and inverter in and out, both pass."""
+    assert _telemetry().soc_pct is None
+    sample = _telemetry(
+        soc_pct=55.0,
+        grid_power_w=-2000.0,
+        pv_power_w=3000.0,
+        inverter_power_w=-500.0,
+        battery_power_w=-700.0,
+    )
+    assert sample.battery_power_w == -700.0
+    assert sample.grid_power_w == -2000.0
+    assert sample.inverter_power_w == -500.0

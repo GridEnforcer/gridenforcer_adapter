@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.0
+
+Lets a grid-service provider send the site values an aggregator protocol asks for (gridenforcer_core ge-3ib4.3).
+
+- Add optional `battery_power_w` (home batteries alone, + discharge), `soc_pct`, `grid_power_w` (+ import), `pv_power_w` and `inverter_power_w` (+ feeding the AC side) to `GridServiceTelemetry`, None when the site cannot measure them. The legacy Flower link sends battery, inverter, grid and PV power and SoC every second; Flower's Bridge API never takes SoC, so each provider sends only what its protocol wants. Validated: finite, SoC within 0-100, PV >= 0. Refs ge-3ib4.3.
+
 ## 0.5.0
 
 Adds the grid-service provider contract, so a balancing-market aggregator (FCR-D today, mFRR later) reaches gridenforcer_core through one interface whatever its protocol (gridenforcer_core ge-3ib4.1).
