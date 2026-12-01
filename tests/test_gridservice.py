@@ -1,7 +1,7 @@
 """Tests for the grid-service provider contract."""
 
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 
 import pytest
 
@@ -107,6 +107,7 @@ def test_default_telemetry_interval_is_ten_seconds() -> None:
         ({"issued_at": NOW.replace(tzinfo=None)}, "timezone-aware"),
         ({"power_w": -1.0}, "magnitude"),
         ({"duration": timedelta(0)}, "positive"),
+        ({"duration": timedelta(seconds=-1)}, "positive"),
         ({"power_w": float("nan")}, "finite"),
         ({"power_w": float("inf")}, "finite"),
     ],
@@ -138,10 +139,40 @@ async def test_adapter_grid_service_state_default_is_noop() -> None:
     assert await adapter.async_set_grid_service_state(None) is False
 
 
-def test_release_with_a_power_keeps_it_but_is_still_a_release() -> None:
-    """power_w is documented as ignored when direction is None."""
-    command = GridServiceCommand(issued_at=NOW, direction=None, power_w=1000.0)
+@pytest.mark.parametrize("power_w", [1000.0, -500.0, float("nan"), float("inf")])
+def test_a_release_is_never_refused_and_drops_its_power(power_w: float) -> None:
+    """A malformed power on a release must not keep an activation running."""
+    command = GridServiceCommand(
+        issued_at=NOW, direction=None, power_w=power_w, duration=timedelta(0)
+    )
     assert command.direction is None
+    assert command.power_w is None
+
+
+def test_a_tzinfo_without_an_offset_counts_as_naive() -> None:
+    class _NoOffset(tzinfo):
+        def utcoffset(self, dt: datetime | None) -> timedelta | None:
+            return None
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        GridServiceCommand(
+            issued_at=NOW.replace(tzinfo=_NoOffset()),
+            direction=GridServiceDirection.UP,
+        )
+
+
+def test_a_new_handler_replaces_the_old_one() -> None:
+    provider = _Provider()
+
+    async def first(command: GridServiceCommand) -> None:
+        return None
+
+    async def second(command: GridServiceCommand) -> None:
+        return None
+
+    provider.set_command_handler(first)
+    provider.set_command_handler(second)
+    assert provider._command_handler is second
 
 
 async def test_a_handler_that_raises_does_not_reach_the_provider() -> None:
@@ -181,6 +212,10 @@ def test_telemetry_accepts_a_signed_measured_power() -> None:
         ({"power_up_w": -1.0}, "magnitudes"),
         ({"energy_down_wh": -0.1}, "magnitudes"),
         ({"grid_frequency_hz": 0.0}, "grid_frequency_hz"),
+        ({"grid_frequency_hz": float("nan")}, "grid_frequency_hz"),
+        ({"grid_frequency_hz": float("inf")}, "grid_frequency_hz"),
+        ({"power_down_w": -1.0}, "magnitudes"),
+        ({"energy_up_wh": -1.0}, "magnitudes"),
     ],
 )
 def test_telemetry_rejects_values_an_aggregator_would_misread(

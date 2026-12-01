@@ -78,8 +78,8 @@ class GridServiceCommand:
         direction: Direction of the activation, or None to return to baseline.
         power_w: Power in W on top of the baseline, as a magnitude in
             ``direction``. None means the full power the site has available in
-            that direction (a binary activation). Ignored when ``direction`` is
-            None.
+            that direction (a binary activation). Dropped (set to None) when
+            ``direction`` is None.
         duration: How long the command holds before the caller returns to
             baseline by itself. None holds until the next command.
         product: The market product, for logs and sensors (``fcr-d-up``).
@@ -93,9 +93,16 @@ class GridServiceCommand:
     product: str = ""
 
     def __post_init__(self) -> None:
-        """Reject values the caller could not execute safely."""
-        if self.issued_at.tzinfo is None:
+        """Reject values the caller could not execute safely.
+
+        A release (``direction`` None) is never refused: its ``power_w`` is
+        dropped, so a malformed power cannot keep an activation running.
+        """
+        if self.issued_at.utcoffset() is None:
             raise ValueError("issued_at must be timezone-aware")
+        if self.direction is None:
+            object.__setattr__(self, "power_w", None)
+            return
         if self.power_w is not None and not math.isfinite(self.power_w):
             raise ValueError("power_w must be finite")
         if self.power_w is not None and self.power_w < 0:
@@ -133,7 +140,7 @@ class GridServiceTelemetry:
 
     def __post_init__(self) -> None:
         """Reject values an aggregator would misread."""
-        if self.timestamp.tzinfo is None:
+        if self.timestamp.utcoffset() is None:
             raise ValueError("timestamp must be timezone-aware")
         signed = (self.measured_power_w, self.baseline_power_w)
         magnitudes = (
