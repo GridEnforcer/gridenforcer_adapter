@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.5.0
+
+Adds the grid-service provider contract, so a balancing-market aggregator (FCR-D today, mFRR later) reaches gridenforcer_core through one interface whatever its protocol (gridenforcer_core ge-3ib4.1).
+
+- Add `GridServiceProvider`, a base class that is not an `AdapterType`: commands flow from the provider into the caller and telemetry flows back out. The provider calls `async_dispatch(GridServiceCommand)` and the caller registers itself with `set_command_handler`; the caller sends batches of `GridServiceTelemetry` to `async_publish_telemetry` every `telemetry_interval` (10 s by default). The contract is per site, positive power is discharge, and the caller owns allocation, clamping and returning to baseline when a command's `duration` runs out. Discovery uses `hass.data[GRID_SERVICE_PROVIDERS_KEY]` and the `SIGNAL_GRID_SERVICE_PROVIDER_AVAILABLE` / `_REMOVED` signals.
+- Add `GridServiceCommand` (`issued_at`, `direction`, `power_w` as a magnitude or None for full power, `duration`, `product`), which refuses a naive timestamp, a signed or non-finite power and a non-positive duration; `GridServiceTelemetry`, which refuses a naive timestamp, non-finite values and negative up/down magnitudes; `async_dispatch` never raises (a failing handler is logged and reported as not taken); plus `GridServiceDirection` and `GridServiceStatus`.
+- Add `BaseAdapter.async_set_grid_service_state(direction) -> bool`, a default no-op returning `False`. The caller sends it when an activation starts, switches or ends, so an adapter can stand down guards that would fight the activation without reading a provider's entities. Refs ge-3ib4.1, ge-zjxt.
+
 ## 0.4.0
 
 Lets the caller hand a battery adapter the SoC envelope it enforces, so a hybrid inverter left in a native mode stops at the same band (gridenforcer_core ge-o2v6).
