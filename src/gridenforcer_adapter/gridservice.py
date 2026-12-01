@@ -29,6 +29,8 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+import logging
+import math
 from typing import Final
 
 GRID_SERVICE_PROVIDERS_KEY: Final = "gridenforcer_grid_service_providers"
@@ -40,6 +42,8 @@ SIGNAL_GRID_SERVICE_PROVIDER_REMOVED: Final = (
 )
 
 DEFAULT_TELEMETRY_INTERVAL: Final = timedelta(seconds=10)
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class GridServiceDirection(StrEnum):
@@ -92,6 +96,8 @@ class GridServiceCommand:
         """Reject values the caller could not execute safely."""
         if self.issued_at.tzinfo is None:
             raise ValueError("issued_at must be timezone-aware")
+        if self.power_w is not None and not math.isfinite(self.power_w):
+            raise ValueError("power_w must be finite")
         if self.power_w is not None and self.power_w < 0:
             raise ValueError("power_w is a magnitude; the direction carries the sign")
         if self.duration is not None and self.duration <= timedelta(0):
@@ -124,6 +130,26 @@ class GridServiceTelemetry:
     energy_up_wh: float
     energy_down_wh: float
     grid_frequency_hz: float | None = None
+
+    def __post_init__(self) -> None:
+        """Reject values an aggregator would misread."""
+        if self.timestamp.tzinfo is None:
+            raise ValueError("timestamp must be timezone-aware")
+        signed = (self.measured_power_w, self.baseline_power_w)
+        magnitudes = (
+            self.power_up_w,
+            self.power_down_w,
+            self.energy_up_wh,
+            self.energy_down_wh,
+        )
+        if not all(math.isfinite(v) for v in (*signed, *magnitudes)):
+            raise ValueError("telemetry values must be finite")
+        if any(v < 0 for v in magnitudes):
+            raise ValueError("power and energy up/down are magnitudes (>= 0)")
+        if self.grid_frequency_hz is not None and not (
+            math.isfinite(self.grid_frequency_hz) and self.grid_frequency_hz > 0
+        ):
+            raise ValueError("grid_frequency_hz must be a positive finite number")
 
 
 GridServiceCommandHandler = Callable[[GridServiceCommand], Awaitable[None]]
@@ -167,14 +193,24 @@ class GridServiceProvider(ABC):
     async def async_dispatch(self, command: GridServiceCommand) -> bool:
         """Hand a command to the caller.
 
+        Never raises: a failing handler is logged, so the provider's receive
+        loop keeps delivering later commands, the release among them. The
+        caller's handler should only record the command and return; the
+        caller orders commands by ``issued_at``, not by arrival.
+
         Returns:
-            True if a handler took the command, False if none is registered.
+            True if a handler took the command, False if none is registered
+            or the handler raised.
 
         """
         handler = self._command_handler
         if handler is None:
             return False
-        await handler(command)
+        try:
+            await handler(command)
+        except Exception:
+            _LOGGER.exception("Grid-service command handler raised")
+            return False
         return True
 
     @abstractmethod

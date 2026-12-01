@@ -107,6 +107,8 @@ def test_default_telemetry_interval_is_ten_seconds() -> None:
         ({"issued_at": NOW.replace(tzinfo=None)}, "timezone-aware"),
         ({"power_w": -1.0}, "magnitude"),
         ({"duration": timedelta(0)}, "positive"),
+        ({"power_w": float("nan")}, "finite"),
+        ({"power_w": float("inf")}, "finite"),
     ],
 )
 def test_command_rejects_unsafe_values(kwargs: dict, message: str) -> None:
@@ -134,3 +136,55 @@ async def test_adapter_grid_service_state_default_is_noop() -> None:
     adapter = _Adapter(hass=None, entry_id="test", config={})  # type: ignore[arg-type]
     assert await adapter.async_set_grid_service_state(GridServiceDirection.UP) is False
     assert await adapter.async_set_grid_service_state(None) is False
+
+
+def test_release_with_a_power_keeps_it_but_is_still_a_release() -> None:
+    """power_w is documented as ignored when direction is None."""
+    command = GridServiceCommand(issued_at=NOW, direction=None, power_w=1000.0)
+    assert command.direction is None
+
+
+async def test_a_handler_that_raises_does_not_reach_the_provider() -> None:
+    """The provider's receive loop must survive to deliver the release."""
+    provider = _Provider()
+
+    async def handler(command: GridServiceCommand) -> None:
+        raise RuntimeError("caller failed")
+
+    provider.set_command_handler(handler)
+    command = GridServiceCommand(issued_at=NOW, direction=GridServiceDirection.UP)
+    assert await provider.async_dispatch(command) is False
+
+
+def _telemetry(**overrides: object) -> GridServiceTelemetry:
+    values: dict = {
+        "timestamp": NOW,
+        "measured_power_w": -1500.0,
+        "baseline_power_w": 0.0,
+        "power_up_w": 1000.0,
+        "power_down_w": 2000.0,
+        "energy_up_wh": 3000.0,
+        "energy_down_wh": 4000.0,
+    } | overrides
+    return GridServiceTelemetry(**values)
+
+
+def test_telemetry_accepts_a_signed_measured_power() -> None:
+    assert _telemetry().measured_power_w == -1500.0
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"timestamp": NOW.replace(tzinfo=None)}, "timezone-aware"),
+        ({"measured_power_w": float("nan")}, "finite"),
+        ({"power_up_w": -1.0}, "magnitudes"),
+        ({"energy_down_wh": -0.1}, "magnitudes"),
+        ({"grid_frequency_hz": 0.0}, "grid_frequency_hz"),
+    ],
+)
+def test_telemetry_rejects_values_an_aggregator_would_misread(
+    overrides: dict, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        _telemetry(**overrides)
