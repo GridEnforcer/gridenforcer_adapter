@@ -1,4 +1,4 @@
-"""Grid-service provider contract.
+"""Grid-service contracts: the provider's, and what each device can do.
 
 A grid-service provider connects a site to a balancing-market aggregator
 (FCR-D today, mFRR later). It is not a device adapter: commands flow from the
@@ -7,6 +7,10 @@ caller back out to the provider. The caller owns everything physical:
 splitting a command across the site's batteries and EVs, clamping it to what
 they can do, and returning to baseline when a command's duration runs out,
 on its own clock and without the provider or the network.
+
+What each device can do for an activation is the adapters' side of the
+contract: every adapter answers ``grid_service_capability()`` with a
+``GridServiceCapability``, and the caller splits a command across them.
 
 The contract is per site. One provider instance serves one home; mapping the
 home to an aggregator's asset is the provider's business.
@@ -54,6 +58,59 @@ class GridServiceDirection(StrEnum):
 
     UP = "up"
     """Frequency low: inject more, so discharge."""
+
+
+@dataclass(frozen=True, slots=True)
+class GridServiceCapability:
+    """What one device can do for a grid-service activation right now.
+
+    Every adapter answers ``grid_service_capability()``. A storage adapter
+    takes part by default, at its rated power; it overrides the method where
+    its device cannot follow an activation (an EV without a live session, an
+    inverter in islanded operation, a charger that can only start and stop).
+    The caller applies the SoC end limits and the adapter's status on top.
+
+    Attributes:
+        up_kw: Discharge power in kW the device can run at during an
+            activation (>= 0); 0 when it cannot discharge now.
+        down_kw: Charge power in kW the device can run at during an
+            activation (>= 0); 0 when it cannot charge now.
+        reason: Why the device does not take part, or why only one way;
+            None when nothing holds it back. For logs and sensors.
+        min_up_kw: Lowest discharge power the device runs at (>= 0); a
+            smaller share goes to other devices.
+        min_down_kw: Lowest charge power the device runs at (>= 0).
+
+    """
+
+    up_kw: float
+    down_kw: float
+    reason: str | None = None
+    min_up_kw: float = 0.0
+    min_down_kw: float = 0.0
+
+    def __post_init__(self) -> None:
+        """Reject a power the caller would misread."""
+        values = (self.up_kw, self.down_kw, self.min_up_kw, self.min_down_kw)
+        if not all(math.isfinite(v) and v >= 0 for v in values):
+            raise ValueError("powers are finite magnitudes (>= 0)")
+        if self.min_up_kw > self.up_kw or self.min_down_kw > self.down_kw:
+            raise ValueError("a minimum power cannot exceed the power")
+
+    @classmethod
+    def unavailable(cls, reason: str) -> GridServiceCapability:
+        """A device that takes part in neither direction now."""
+        return cls(up_kw=0.0, down_kw=0.0, reason=reason)
+
+    def power_kw(self, direction: GridServiceDirection) -> float:
+        """The power in kW the device can run at in ``direction``."""
+        return self.up_kw if direction is GridServiceDirection.UP else self.down_kw
+
+    def min_power_kw(self, direction: GridServiceDirection) -> float:
+        """The lowest power in kW the device runs at in ``direction``."""
+        if direction is GridServiceDirection.UP:
+            return self.min_up_kw
+        return self.min_down_kw
 
 
 class GridServiceStatus(StrEnum):

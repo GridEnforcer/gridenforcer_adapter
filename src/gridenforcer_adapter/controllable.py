@@ -10,9 +10,11 @@ Naming conventions for power values:
 from abc import abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
+import math
 from typing import Literal
 
 from .base import AdapterStatus, BaseAdapter
+from .gridservice import GridServiceCapability
 from .intent import IntentType
 
 VerificationState = Literal["verified", "mismatch", "no_data", "not_applicable"]
@@ -66,6 +68,11 @@ class VerificationResult:
     detail: str | None = None
 
 
+def _rated(value: float) -> float:
+    """A rated power, or 0 when it is not a finite positive number."""
+    return value if math.isfinite(value) and value > 0 else 0.0
+
+
 class ControllableAdapter(BaseAdapter):
     """Base class for adapters that can receive power control commands.
 
@@ -111,6 +118,39 @@ class ControllableAdapter(BaseAdapter):
     def rated_max_discharge_kw(self) -> float:
         """Return rated maximum discharge power in kW."""
         return self.power_capabilities.rated_max_discharge_kw
+
+    def grid_service_capability(self) -> GridServiceCapability:
+        """Take part at the rated power: charge always, discharge if supported.
+
+        Grid services are on for every controllable device by default
+        (operator decision 2026-12-04). Override where the device cannot
+        follow an activation now, or only one way. A rated power that is not
+        a finite positive number counts as 0, so a bad read never raises.
+        """
+        caps = self.power_capabilities
+        if caps is None:
+            # Some adapters have no limits until their first read.
+            return GridServiceCapability.unavailable("power limits not known yet")
+        down_kw = _rated(caps.rated_max_charge_kw)
+        up_kw = _rated(caps.rated_max_discharge_kw) if caps.supports_discharge else 0.0
+        if not up_kw and not down_kw:
+            return GridServiceCapability.unavailable("no rated power")
+        reasons = []
+        if not up_kw:
+            reasons.append(
+                "cannot discharge"
+                if not caps.supports_discharge
+                else "no rated discharge"
+            )
+        if not down_kw:
+            reasons.append("no rated charge")
+        return GridServiceCapability(
+            up_kw=up_kw,
+            down_kw=down_kw,
+            reason="; ".join(reasons) or None,
+            min_up_kw=min(up_kw, _rated(caps.rated_min_discharge_kw)),
+            min_down_kw=min(down_kw, _rated(caps.rated_min_charge_kw)),
+        )
 
     @abstractmethod
     async def async_set_power(

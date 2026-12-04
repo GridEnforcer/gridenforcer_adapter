@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.7.0
+
+Grid services on every device: each adapter says what it can do for an activation, and controllable ones take part by default (gridenforcer_core ge-3ib4.12, operator decision 2026-12-04).
+
+- Add `GridServiceCapability`: the discharge (`up_kw`) and charge (`down_kw`) power a device can run at during an activation right now, as magnitudes, the lowest power it runs at each way (`min_up_kw`, `min_down_kw`), and a `reason` when it takes no part or only one way. `unavailable(reason)` builds the zero case, `power_kw(direction)` and `min_power_kw(direction)` read one side; non-finite or negative powers, and a minimum above the power, are refused.
+- Add `BaseAdapter.grid_service_capability()`. An adapter that cannot be controlled takes no part. `ControllableAdapter` takes part at its rated power (minimums from `rated_min_*`): charge always, discharge when it supports discharge, nothing while its power limits are not known yet; a rated power that is not a finite positive number counts as 0, so a bad read never raises. An adapter overrides it where its device cannot follow an activation (an EV without a live session, an inverter in islanded operation, a start/stop-only charger). Called on every state update, so it reads cached values only.
+- This is to replace the loose `fcr_capable` / `fcr_max_charge_kw` / `fcr_max_discharge_kw` attributes. Keep publishing them until gridenforcer_core reads the capability instead (same bead); Core keeps its islanded (`eps`) and SoC end-limit checks on top. Refs ge-3ib4.12.
+
 ## 0.6.0
 
 Lets a grid-service provider send the site values an aggregator protocol asks for (gridenforcer_core ge-3ib4.3).
