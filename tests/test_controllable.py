@@ -9,6 +9,7 @@ from gridenforcer_adapter import (
     AdapterType,
     ControllableAdapter,
     DeviceClass,
+    GridServiceCapability,
     PowerCapabilities,
     PowerCommandResult,
     VerificationResult,
@@ -129,3 +130,100 @@ async def test_override_can_short_circuit():
     result = await a.async_verify_last_command(3.0)
     assert result.state == "not_applicable"
     assert result.detail == "plug_status=unplugged"
+
+
+def test_a_controllable_adapter_takes_part_at_its_rated_power() -> None:
+    """Grid services are on for every controllable device by default."""
+    capability = _FakeControllable(actual_power_kw=0.0).grid_service_capability()
+    assert capability == GridServiceCapability(up_kw=10.0, down_kw=10.0)
+
+
+class _ChargeOnly(_FakeControllable):
+    @property
+    def power_capabilities(self) -> PowerCapabilities:
+        return PowerCapabilities(
+            rated_min_charge_kw=1.4,
+            rated_max_charge_kw=11.0,
+            actual_power_kw=0.0,
+            supports_discharge=False,
+            rated_max_discharge_kw=11.0,
+        )
+
+
+def test_a_device_that_cannot_discharge_takes_part_downwards_only() -> None:
+    capability = _ChargeOnly(actual_power_kw=0.0).grid_service_capability()
+    assert capability == GridServiceCapability(
+        up_kw=0.0, down_kw=11.0, reason="cannot discharge", min_down_kw=1.4
+    )
+
+
+def test_without_power_limits_a_device_takes_no_part() -> None:
+    capability = _NoDataControllable(actual_power_kw=None).grid_service_capability()
+    assert capability.up_kw == capability.down_kw == 0.0
+    assert capability.reason == "power limits not known yet"
+
+
+class _BadRead(_FakeControllable):
+    @property
+    def power_capabilities(self) -> PowerCapabilities:
+        return PowerCapabilities(
+            rated_min_charge_kw=float("nan"),
+            rated_max_charge_kw=float("inf"),
+            actual_power_kw=0.0,
+            supports_discharge=True,
+            rated_max_discharge_kw=6.0,
+        )
+
+
+def test_a_bad_rated_power_counts_as_zero_instead_of_raising() -> None:
+    capability = _BadRead(actual_power_kw=0.0).grid_service_capability()
+    assert capability == GridServiceCapability(
+        up_kw=6.0, down_kw=0.0, reason="no rated charge"
+    )
+
+
+class _Rated(_FakeControllable):
+    def __init__(self, **caps: object) -> None:
+        super().__init__(actual_power_kw=0.0)
+        self._caps = caps
+
+    @property
+    def power_capabilities(self) -> PowerCapabilities:
+        values: dict = {
+            "rated_min_charge_kw": 0.0,
+            "rated_max_charge_kw": 10.0,
+            "actual_power_kw": 0.0,
+            "supports_discharge": True,
+            "rated_min_discharge_kw": 0.0,
+            "rated_max_discharge_kw": 10.0,
+        }
+        values.update(self._caps)
+        return PowerCapabilities(**values)
+
+
+@pytest.mark.parametrize("bad", [None, "n/a", float("nan")])
+def test_a_rated_power_that_is_not_a_number_counts_as_zero(bad: object) -> None:
+    capability = _Rated(rated_max_charge_kw=bad).grid_service_capability()
+    assert capability.down_kw == 0.0
+    assert capability.up_kw == 10.0
+
+
+def test_a_device_with_discharge_but_no_rated_discharge_says_so() -> None:
+    capability = _Rated(rated_max_discharge_kw=0.0).grid_service_capability()
+    assert capability.up_kw == 0.0
+    assert capability.reason == "no rated discharge"
+
+
+def test_a_device_with_no_rated_power_either_way_takes_no_part() -> None:
+    capability = _Rated(
+        rated_max_charge_kw=0.0, rated_max_discharge_kw=0.0
+    ).grid_service_capability()
+    assert capability == GridServiceCapability.unavailable("no rated power")
+
+
+def test_a_rated_minimum_above_the_maximum_is_capped_at_it() -> None:
+    capability = _Rated(
+        rated_min_charge_kw=12.0, rated_min_discharge_kw=2.0
+    ).grid_service_capability()
+    assert capability.min_down_kw == 10.0
+    assert capability.min_up_kw == 2.0

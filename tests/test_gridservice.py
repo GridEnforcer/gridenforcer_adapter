@@ -9,6 +9,7 @@ from gridenforcer_adapter import (
     AdapterData,
     AdapterType,
     BaseAdapter,
+    GridServiceCapability,
     GridServiceCommand,
     GridServiceDirection,
     GridServiceProvider,
@@ -243,3 +244,51 @@ def test_site_values_are_optional_and_signed_where_documented() -> None:
     assert sample.battery_power_w == -700.0
     assert sample.grid_power_w == -2000.0
     assert sample.inverter_power_w == -500.0
+
+
+def test_a_capability_gives_its_power_per_direction() -> None:
+    capability = GridServiceCapability(up_kw=3.0, down_kw=5.0)
+    assert capability.power_kw(GridServiceDirection.UP) == 3.0
+    assert capability.power_kw(GridServiceDirection.DOWN) == 5.0
+    assert capability.reason is None
+
+
+def test_an_unavailable_capability_is_zero_both_ways_with_a_reason() -> None:
+    capability = GridServiceCapability.unavailable("no live session")
+    assert (capability.up_kw, capability.down_kw) == (0.0, 0.0)
+    assert capability.reason == "no live session"
+
+
+@pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf")])
+def test_a_capability_refuses_a_power_the_caller_would_misread(value: float) -> None:
+    with pytest.raises(ValueError, match="magnitudes"):
+        GridServiceCapability(up_kw=value, down_kw=1.0)
+    with pytest.raises(ValueError, match="magnitudes"):
+        GridServiceCapability(up_kw=1.0, down_kw=value)
+    with pytest.raises(ValueError, match="magnitudes"):
+        GridServiceCapability(up_kw=1.0, down_kw=1.0, min_up_kw=value)
+    with pytest.raises(ValueError, match="magnitudes"):
+        GridServiceCapability(up_kw=1.0, down_kw=1.0, step_kw=value)
+
+
+def test_a_minimum_above_the_power_is_refused() -> None:
+    with pytest.raises(ValueError, match="minimum"):
+        GridServiceCapability(up_kw=1.0, down_kw=5.0, min_up_kw=2.0)
+
+
+def test_a_capability_gives_its_minimum_per_direction() -> None:
+    capability = GridServiceCapability(
+        up_kw=10.0, down_kw=11.0, min_up_kw=2.0, min_down_kw=1.4
+    )
+    assert capability.min_power_kw(GridServiceDirection.UP) == 2.0
+    assert capability.min_power_kw(GridServiceDirection.DOWN) == 1.4
+
+
+def test_an_adapter_that_cannot_be_controlled_takes_no_part() -> None:
+    capability = _Adapter(hass=None, entry_id="e", config={}).grid_service_capability()
+    assert capability == GridServiceCapability.unavailable("not controllable")
+
+
+def test_a_capability_is_continuous_unless_it_names_a_step() -> None:
+    assert GridServiceCapability(up_kw=1.0, down_kw=1.0).step_kw == 0.0
+    assert GridServiceCapability(up_kw=9.0, down_kw=9.0, step_kw=1.0).step_kw == 1.0

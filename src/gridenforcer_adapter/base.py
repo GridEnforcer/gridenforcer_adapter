@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from .gridservice import GridServiceDirection
+from .gridservice import GridServiceCapability, GridServiceDirection
 
 
 class AdapterType(Enum):
@@ -246,17 +246,28 @@ class BaseAdapter(ABC):
         """
         return False
 
+    def grid_service_capability(self) -> GridServiceCapability:
+        """What this device can do for a grid-service activation right now.
+
+        An adapter that cannot be controlled takes no part; a controllable
+        one takes part at its rated power (``ControllableAdapter``). Override
+        where the device cannot follow an activation, or only one way, and
+        say why in ``reason``. Called on every state update: read cached
+        values only, never the device.
+        """
+        return GridServiceCapability.unavailable("not controllable")
+
     async def async_set_grid_service_state(
         self, direction: GridServiceDirection | None
     ) -> bool:
         """Receive whether a grid-service activation is live, and which way.
 
         The caller (gridenforcer_core) executes grid-service activations
-        (FCR-D) itself and sends this when an activation starts, switches
-        direction or ends, and when the adapter instance is replaced. An
-        adapter with its own guards that would fight an activation (a SoC
-        ceiling latch, a hold that releases on a native mode) stands them
-        down while ``direction`` is not None.
+        (FCR-D, mFRR, ...) itself and sends this when an activation starts,
+        switches direction or ends, and when the adapter instance is
+        replaced. An adapter with its own guards that would fight an
+        activation (a SoC ceiling latch, a hold that releases on a native
+        mode) stands them down while ``direction`` is not None.
 
         Store the value and return; do not write to the device inline and do
         not raise. Until the first call no activation is live.
