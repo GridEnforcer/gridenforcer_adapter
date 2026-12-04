@@ -267,6 +267,8 @@ def test_a_capability_refuses_a_power_the_caller_would_misread(value: float) -> 
         GridServiceCapability(up_kw=1.0, down_kw=value)
     with pytest.raises(ValueError, match="magnitudes"):
         GridServiceCapability(up_kw=1.0, down_kw=1.0, min_up_kw=value)
+    with pytest.raises(ValueError, match="magnitudes"):
+        GridServiceCapability(up_kw=1.0, down_kw=1.0, step_kw=value)
 
 
 def test_a_minimum_above_the_power_is_refused() -> None:
@@ -285,3 +287,8 @@ def test_a_capability_gives_its_minimum_per_direction() -> None:
 def test_an_adapter_that_cannot_be_controlled_takes_no_part() -> None:
     capability = _Adapter(hass=None, entry_id="e", config={}).grid_service_capability()
     assert capability == GridServiceCapability.unavailable("not controllable")
+
+
+def test_a_capability_is_continuous_unless_it_names_a_step() -> None:
+    assert GridServiceCapability(up_kw=1.0, down_kw=1.0).step_kw == 0.0
+    assert GridServiceCapability(up_kw=9.0, down_kw=9.0, step_kw=1.0).step_kw == 1.0

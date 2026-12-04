@@ -80,6 +80,14 @@ class GridServiceCapability:
         min_up_kw: Lowest discharge power the device runs at (>= 0); a
             smaller share goes to other devices.
         min_down_kw: Lowest charge power the device runs at (>= 0).
+        step_kw: The device applies power in whole steps of this size (an
+            InfyPower charger in whole kW); 0 when it follows any value. The
+            caller rounds such a device's share to whole steps and gives the
+            remainder to the others.
+
+    An adapter that cannot write as often as the caller re-asserts an
+    activation paces its writes itself and says so in its own docs; the
+    caller does not rely on a device following faster than every 2 s.
 
     """
 
@@ -88,10 +96,17 @@ class GridServiceCapability:
     reason: str | None = None
     min_up_kw: float = 0.0
     min_down_kw: float = 0.0
+    step_kw: float = 0.0
 
     def __post_init__(self) -> None:
         """Reject a power the caller would misread."""
-        values = (self.up_kw, self.down_kw, self.min_up_kw, self.min_down_kw)
+        values = (
+            self.up_kw,
+            self.down_kw,
+            self.min_up_kw,
+            self.min_down_kw,
+            self.step_kw,
+        )
         if not all(math.isfinite(v) and v >= 0 for v in values):
             raise ValueError("powers are finite magnitudes (>= 0)")
         if self.min_up_kw > self.up_kw or self.min_down_kw > self.down_kw:

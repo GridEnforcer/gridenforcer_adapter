@@ -68,9 +68,13 @@ class VerificationResult:
     detail: str | None = None
 
 
-def _rated(value: float) -> float:
+def _rated(value: object) -> float:
     """A rated power, or 0 when it is not a finite positive number."""
-    return value if math.isfinite(value) and value > 0 else 0.0
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0.0
+    return number if math.isfinite(number) and number > 0 else 0.0
 
 
 class ControllableAdapter(BaseAdapter):
